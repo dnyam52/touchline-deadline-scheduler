@@ -1,0 +1,72 @@
+name: Touchline deadline sweep
+
+# External scheduler only. All league logic and database work stays inside Floot.
+# GitHub scheduled runs can be delayed by several minutes; nothing here assumes exact timing.
+# Recurring schedule is intentionally NOT enabled yet. Re-add the following once the endpoint
+# and TOUCHLINE_SWEEP_TOKEN are configured and tested:
+#   schedule:
+#     - cron: "*/5 * * * *"
+on:
+  workflow_dispatch:
+
+# Minimal permissions: this workflow reads nothing from the repository.
+permissions:
+  contents: read
+
+# At most one sweep runs at a time. A queued run waits instead of cancelling a running one.
+concurrency:
+  group: touchline-deadline-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call the protected sweep endpoint and verify the result
+        env:
+          # Non-secret URL, stored as a repository variable.
+          SWEEP_URL: ${{ vars.TOUCHLINE_SWEEP_URL }}
+          # Secret token. GitHub masks it in logs automatically.
+          SWEEP_TOKEN: ${{ secrets.TOUCHLINE_SWEEP_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SWEEP_URL:-}" ] || [ -z "${SWEEP_TOKEN:-}" ]; then
+            echo "::error::TOUCHLINE_SWEEP_URL variable or TOUCHLINE_SWEEP_TOKEN secret is not configured"
+            exit 1
+          fi
+
+          # Never use -v here: it would print the Authorization header.
+          status=$(curl --silent --show-error \
+            --output response.json \
+            --write-out "%{http_code}" \
+            --request POST \
+            --max-time 45 \
+            --retry 2 --retry-delay 10 --retry-connrefused \
+            --header "Authorization: Bearer ${SWEEP_TOKEN}" \
+            --header "Content-Type: application/json" \
+            "${SWEEP_URL}")
+
+          echo "HTTP status: ${status}"
+
+          # Print only the safe summary fields. The raw body is never printed.
+          if ! jq -c '{ok, leaguesChecked, leaguesFailed, fixturesExpired, fixturesOpened}' response.json; then
+            echo "::error::Sweep response is not valid JSON"
+            exit 1
+          fi
+
+          if [ "${status}" != "200" ]; then
+            echo "::error::Sweep endpoint returned HTTP ${status}"
+            exit 1
+          fi
+          if ! jq -e '.ok == true' response.json > /dev/null; then
+            echo "::error::Sweep reported ok != true"
+            exit 1
+          fi
+          if ! jq -e '.leaguesFailed == 0' response.json > /dev/null; then
+            echo "::error::Sweep reported one or more failed leagues"
+            exit 1
+          fi
+
+          echo "Sweep completed with no failed leagues."
