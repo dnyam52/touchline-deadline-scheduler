@@ -2,11 +2,9 @@ name: Touchline deadline sweep
 
 # External scheduler only. All league logic and database work stays inside Floot.
 # GitHub scheduled runs can be delayed by several minutes; nothing here assumes exact timing.
-# Recurring schedule is intentionally NOT enabled yet. Re-add the following once the endpoint
-# and TOUCHLINE_SWEEP_TOKEN are configured and tested:
-#   schedule:
-#     - cron: "*/5 * * * *"
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 # Minimal permissions: this workflow reads nothing from the repository.
